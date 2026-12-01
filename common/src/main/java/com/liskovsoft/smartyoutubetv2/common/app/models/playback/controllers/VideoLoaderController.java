@@ -257,6 +257,7 @@ public class VideoLoaderController extends BasePlayerController {
         disposeActions();
 
         ServiceManager service = YouTubeServiceManager.instance();
+        service.allowRestrictedVideos(!getGeneralData().isChildModeEnabled());
         MediaItemService mediaItemManager = service.getMediaItemService();
         mFormatInfoAction = mediaItemManager.getFormatInfoObserve(video.videoId)
                 .subscribe(this::processFormatInfo,
@@ -524,7 +525,7 @@ public class VideoLoaderController extends BasePlayerController {
     }
 
     private boolean preferSabrLive(MediaItemFormatInfo formatInfo) {
-        return getPlayerTweaksData().isSabrLiveEnabled() && formatInfo.isLive() && formatInfo.containsSabrFormats();
+        return getMediaServiceData().isSabrLiveEnabled() && formatInfo.isLive() && formatInfo.containsSabrFormats();
     }
 
     private boolean acceptDashLive(MediaItemFormatInfo formatInfo) {
