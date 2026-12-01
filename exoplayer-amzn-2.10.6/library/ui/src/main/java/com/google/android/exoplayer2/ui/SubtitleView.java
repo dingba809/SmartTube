@@ -60,6 +60,7 @@ public final class SubtitleView extends View implements TextOutput {
   private boolean applyEmbeddedFontSizes;
   private CaptionStyleCompat style;
   private float bottomPaddingFraction;
+  private boolean isItalic;
 
   public SubtitleView(Context context) {
     this(context, /* attrs= */ null);
@@ -250,6 +251,19 @@ public final class SubtitleView extends View implements TextOutput {
     invalidate();
   }
 
+  /**
+   * Sets whether cue text should be drawn with a synthetic italic slant.
+   *
+   * @param italic Whether to draw subtitles in italic.
+   */
+  public void setItalic(boolean italic) {
+    if (this.isItalic == italic) {
+      return;
+    }
+    this.isItalic = italic;
+    invalidate();
+  }
+
   @Override
   public void dispatchDraw(Canvas canvas) {
     List<Cue> cues = this.cues;
@@ -290,6 +304,7 @@ public final class SubtitleView extends View implements TextOutput {
           defaultViewTextSizePx,
           cueTextSizePx,
           bottomPaddingFraction,
+          isItalic,
           canvas,
           left,
           top,

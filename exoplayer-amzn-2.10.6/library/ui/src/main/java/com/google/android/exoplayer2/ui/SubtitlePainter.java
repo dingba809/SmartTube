@@ -89,6 +89,7 @@ import com.liskovsoft.sharedutils.misc.RoundedBackgroundSpan;
   private float defaultTextSizePx;
   private float cueTextSizePx;
   private float bottomPaddingFraction;
+  private boolean isItalic;
   private int parentLeft;
   private int parentTop;
   private int parentRight;
@@ -160,6 +161,36 @@ import com.liskovsoft.sharedutils.misc.RoundedBackgroundSpan;
       int cueBoxTop,
       int cueBoxRight,
       int cueBoxBottom) {
+    draw(
+        cue,
+        applyEmbeddedStyles,
+        applyEmbeddedFontSizes,
+        style,
+        defaultTextSizePx,
+        cueTextSizePx,
+        bottomPaddingFraction,
+        /* isItalic= */ false,
+        canvas,
+        cueBoxLeft,
+        cueBoxTop,
+        cueBoxRight,
+        cueBoxBottom);
+  }
+
+  public void draw(
+      Cue cue,
+      boolean applyEmbeddedStyles,
+      boolean applyEmbeddedFontSizes,
+      CaptionStyleCompat style,
+      float defaultTextSizePx,
+      float cueTextSizePx,
+      float bottomPaddingFraction,
+      boolean isItalic,
+      Canvas canvas,
+      int cueBoxLeft,
+      int cueBoxTop,
+      int cueBoxRight,
+      int cueBoxBottom) {
     boolean isTextCue = cue.bitmap == null;
     int windowColor = Color.BLACK;
     if (isTextCue) {
@@ -191,6 +222,7 @@ import com.liskovsoft.sharedutils.misc.RoundedBackgroundSpan;
         && this.defaultTextSizePx == defaultTextSizePx
         && this.cueTextSizePx == cueTextSizePx
         && this.bottomPaddingFraction == bottomPaddingFraction
+        && this.isItalic == isItalic
         && this.parentLeft == cueBoxLeft
         && this.parentTop == cueBoxTop
         && this.parentRight == cueBoxRight
@@ -218,9 +250,11 @@ import com.liskovsoft.sharedutils.misc.RoundedBackgroundSpan;
     this.edgeType = style.edgeType;
     this.edgeColor = style.edgeColor;
     this.textPaint.setTypeface(style.typeface);
+    this.textPaint.setTextSkewX(isItalic ? -0.25f : 0f);
     this.defaultTextSizePx = defaultTextSizePx;
     this.cueTextSizePx = cueTextSizePx;
     this.bottomPaddingFraction = bottomPaddingFraction;
+    this.isItalic = isItalic;
     this.parentLeft = cueBoxLeft;
     this.parentTop = cueBoxTop;
     this.parentRight = cueBoxRight;

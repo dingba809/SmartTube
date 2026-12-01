@@ -14,6 +14,7 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.ScreensaverManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
+import com.liskovsoft.smartyoutubetv2.common.prefs.SubtitleTranslateData;
 import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
@@ -465,7 +466,7 @@ public class VideoStateController extends BasePlayerController {
     }
 
     private void restoreSubtitleFormat() {
-        if (getPlayer() == null) {
+        if (getPlayer() == null || SubtitleTranslateData.instance(getContext()).isAutoTranslateEnabled()) {
             return;
         }
 

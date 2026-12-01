@@ -34,6 +34,7 @@ public class SubtitlePrefetcher {
     private String mTrackName;
     private long mGeneration;
     private List<MediaSubtitle> mSubtitles;
+    private String mOriginalAudioLanguage;
 
     public static SubtitlePrefetcher instance() {
         if (sInstance == null) {
@@ -49,6 +50,22 @@ public class SubtitlePrefetcher {
      */
     public void setSubtitles(List<MediaSubtitle> subtitles) {
         mSubtitles = subtitles;
+    }
+
+    public List<MediaSubtitle> getSubtitles() {
+        return mSubtitles;
+    }
+
+    public void setOriginalAudioLanguage(String languageCode) {
+        mOriginalAudioLanguage = languageCode;
+    }
+
+    public String getOriginalAudioLanguage() {
+        return mOriginalAudioLanguage;
+    }
+
+    public int getSubtitleIndex(MediaSubtitle subtitle) {
+        return SubtitleTrackPreference.indexOfSubtitle(mSubtitles, subtitle);
     }
 
     public MediaSubtitle findSubtitle(String trackId, String trackName) {

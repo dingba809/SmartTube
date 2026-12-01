@@ -17,6 +17,8 @@ import com.google.android.exoplayer2.text.CaptionStyleCompat;
 import com.google.android.exoplayer2.text.Cue;
 import com.google.android.exoplayer2.text.TextOutput;
 import com.google.android.exoplayer2.ui.SubtitleView;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle;
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
@@ -114,6 +116,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
 
         mTranslateConfig = config;
         resetTranslation();
+        startPrefetchIfNeeded();
         renderSubtitles();
     }
 
@@ -143,6 +146,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
             return;
         }
         mPrefetchStarted = true;
+        MessageHelpers.showMessage(mContext, R.string.subtitle_translate_loading);
         boolean wasPlaying = player.getPlayWhenReady();
         player.setPlayWhenReady(false);
         long generation = mTranslationGeneration;
@@ -176,6 +180,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
             resetTranslation();
             mDeduplicator = new SubtitleTextDeduplicator();
             mLastCues = new ArrayList<>();
+            configureSubtitleView();
         }
     }
 
@@ -256,12 +261,28 @@ public class SubtitleManager implements TextOutput, OnDataChange {
     }
 
     private String buildTranslateConfig() {
-        return mTranslateData.isEnabled() + "|" + mTranslateData.getTargetLanguage()
+        return mTranslateData.isAutoTranslateEnabled() + "|" + mTranslateData.getTargetLanguage()
                 + "|" + mTranslateData.getModel() + "|" + mTranslateData.getApiUrl();
     }
 
     private boolean isTranslationEnabled() {
-        return mTranslateData.isEnabled() && mTranslateData.isConfigured();
+        if (!mTranslateData.isAutoTranslateEnabled() || !mTranslateData.isConfigured()) {
+            return false;
+        }
+        PlaybackView player = PlaybackPresenter.instance(mContext).getPlayer();
+        FormatItem selected = player != null ? player.getSubtitleFormat() : null;
+        if (selected == null || selected.isDefault()) {
+            return false;
+        }
+        String languageCode = getSelectedLanguageCode(selected);
+        return SubtitleTrackPreference.shouldTranslate(languageCode, mTranslateData.getTargetLanguage());
+    }
+
+    private String getSelectedLanguageCode(FormatItem selected) {
+        MediaSubtitle subtitle = SubtitlePrefetcher.instance().findSubtitle(
+                selected.getFormatId(), selected.getLanguage());
+        return subtitle != null ? subtitle.getLanguageCode()
+                : SubtitleTrackPreference.languageCodeOf(selected.getFormatId());
     }
 
     private CharSequence join(String source, String translation) {
@@ -345,6 +366,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
             }
 
             mSubtitleView.setBottomPaddingFraction(mPlayerData.getSubtitlePosition());
+            mSubtitleView.setItalic(isTranslationEnabled());
         }
     }
 

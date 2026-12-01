@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.KeyEvent;
 
 import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
@@ -64,6 +65,9 @@ public class PlayerUIController extends BasePlayerController {
     private boolean mDebugViewEnabled;
     private boolean mIsMetadataLoaded;
     private long mOverlayHideTimeMs;
+    private String mAutoSubtitleVideoId;
+    private String mManualSubtitleVideoId;
+    private static boolean sUnconfiguredHintShown;
     private final Runnable mSuggestionsResetHandler = () -> {
         if (getPlayer() == null) {
             return;
@@ -113,8 +117,10 @@ public class PlayerUIController extends BasePlayerController {
     public void onNewVideo(Video item) {
         enableUiAutoHideTimeout();
 
-        if (item != null && !item.equals(getVideo())) {
+        if (item != null && (!item.equals(getVideo()) || getPlayer() == null || !getPlayer().containsMedia())) {
             mIsMetadataLoaded = false; // metadata isn't loaded yet at this point
+            mAutoSubtitleVideoId = null;
+            mManualSubtitleVideoId = null;
             resetButtonStates();
         }
     }
@@ -159,38 +165,79 @@ public class PlayerUIController extends BasePlayerController {
         boolean enabled = buttonState == PlayerUI.BUTTON_ON;
 
         if (enabled) {
-            selectSubtitleFormat(FormatItem.SUBTITLE_NONE);
+            applySubtitleFormat(FormatItem.SUBTITLE_NONE, true);
             return;
         }
 
-        FormatItem format = pickPreferredFormat();
-        if (format != null) {
-            selectSubtitleFormat(format);
-        } else {
-            // Other source languages are opt-in through the manual picker.
+        List<FormatItem> selectableFormats = new ArrayList<>();
+        SubtitleTrackPreference.Decision decision = decideSubtitle(false, selectableFormats);
+        if (decision == null || decision.isNone()) {
             onSubtitleLongClicked();
+            return;
+        }
+
+        FormatItem chosen = selectableFormats.get(decision.index);
+        if (decision.shouldTranslate()) {
+            SubtitleTranslateData data = SubtitleTranslateData.instance(getContext());
+            if (!data.isAutoTranslateEnabled()) {
+                onSubtitleLongClicked();
+                return;
+            }
+            if (!data.isConfigured()) {
+                MessageHelpers.showLongMessage(getContext(), R.string.subtitle_translate_unconfigured_hint);
+                onSubtitleLongClicked();
+                return;
+            }
+        }
+        applySubtitleFormat(chosen, true);
+    }
+
+    private void applyAutoSubtitleSelection(Video item) {
+        if (getPlayer() == null || item == null
+                || TextUtils.equals(item.videoId, mAutoSubtitleVideoId)
+                || TextUtils.equals(item.videoId, mManualSubtitleVideoId)) {
+            return;
+        }
+
+        List<FormatItem> selectableFormats = new ArrayList<>();
+        SubtitleTrackPreference.Decision decision = decideSubtitle(true, selectableFormats);
+        if (decision == null) {
+            return;
+        }
+
+        mAutoSubtitleVideoId = item.videoId;
+
+        if (decision.isNone()) {
+            applySubtitleFormat(FormatItem.SUBTITLE_NONE, false);
+            return;
+        }
+
+        FormatItem chosen = selectableFormats.get(decision.index);
+        if (decision.shouldTranslate()) {
+            if (SubtitleTranslateData.instance(getContext()).isConfigured()) {
+                applySubtitleFormat(chosen, false);
+            } else {
+                applySubtitleFormat(FormatItem.SUBTITLE_NONE, false);
+                if (!sUnconfiguredHintShown) {
+                    sUnconfiguredHintShown = true;
+                    MessageHelpers.showLongMessage(getContext(), R.string.subtitle_translate_unconfigured_hint);
+                }
+            }
+        } else {
+            applySubtitleFormat(chosen, false);
         }
     }
 
-    /**
-     * @return the track the language preference points at, or null when the video has neither a
-     * regular Chinese nor an English track and the caller should open the manual picker
-     */
-    private FormatItem pickPreferredFormat() {
+    private SubtitleTrackPreference.Decision decideSubtitle(boolean autoTrigger, List<FormatItem> selectableFormats) {
         if (getPlayer() == null) {
-            Log.i(TAG, "subtitle preference: no player");
             return null;
         }
 
         List<FormatItem> formats = getPlayer().getSubtitleFormats();
-
-        Log.i(TAG, "subtitle formats: " + (formats == null ? "null" : String.valueOf(formats.size())));
-
         if (formats == null) {
             return null;
         }
 
-        // A translated YouTube track reuses its source vssId, so match its name as well.
         List<SubtitleTrackPreference.Track> tracks = new ArrayList<>();
 
         for (FormatItem format : formats) {
@@ -198,55 +245,60 @@ public class PlayerUIController extends BasePlayerController {
                 continue; // the "captions off" entry
             }
 
-            String languageCode = getSubtitleLanguageCode(format);
-            boolean autoGenerated = SubtitleTrack.isAuto(format.getLanguage());
+            MediaSubtitle subtitle = SubtitlePrefetcher.instance().findSubtitle(
+                    format.getFormatId(), format.getLanguage());
+            String languageCode = subtitle != null ? subtitle.getLanguageCode()
+                    : SubtitleTrackPreference.languageCodeOf(format.getFormatId());
+            String baseUrl = subtitle != null ? subtitle.getBaseUrl() : null;
+            boolean autoTranslated = SubtitleTrackPreference.isYouTubeTranslated(
+                    format.getLanguage(), baseUrl, format.getFormatId(), languageCode);
+            boolean subtitleIsAuto = subtitle != null
+                    ? "asr".equalsIgnoreCase(subtitle.getType())
+                    : SubtitleTrack.isAuto(format.getLanguage());
+            boolean autoGenerated = SubtitleTrackPreference.isAutoGeneratedTrack(
+                    format.getFormatId(), subtitleIsAuto, autoTranslated);
+            int sourceOrder = SubtitlePrefetcher.instance().getSubtitleIndex(subtitle);
 
-            Log.i(TAG, String.format("subtitle track: vssId=%s lang=%s auto=%s",
-                    format.getFormatId(), languageCode, autoGenerated));
-
-            tracks.add(new SubtitleTrackPreference.Track(format.getFormatId(), languageCode, autoGenerated));
+            tracks.add(new SubtitleTrackPreference.Track(
+                    format.getFormatId(), languageCode, autoGenerated, autoTranslated, sourceOrder));
+            selectableFormats.add(format);
         }
 
-        SubtitleTrackPreference.Pick pick = SubtitleTrackPreference.pick(tracks);
-
-        Log.i(TAG, "subtitle preference: " + (pick == null ? "none" : pick.vssId + " translate=" + pick.translate));
-
-        if (pick == null || pick.vssId == null) {
-            return null;
-        }
-
-        int index = 0;
-        for (FormatItem format : formats) {
-            if (!format.isDefault() && index++ == pick.index) {
-                return format;
-            }
-        }
-        return null;
+        SubtitleTranslateData data = SubtitleTranslateData.instance(getContext());
+        return SubtitleTrackPreference.decide(
+                tracks,
+                SubtitlePrefetcher.instance().getOriginalAudioLanguage(),
+                data.getTargetLanguage(),
+                autoTrigger);
     }
 
-    private String getSubtitleLanguageCode(FormatItem format) {
-        MediaSubtitle subtitle = SubtitlePrefetcher.instance().findSubtitle(
-                format.getFormatId(), format.getLanguage());
-        return subtitle != null ? subtitle.getLanguageCode()
-                : SubtitleTrackPreference.languageCodeOf(format.getFormatId());
-    }
-
-    private void selectSubtitleFormat(FormatItem format) {
+    private void applySubtitleFormat(FormatItem format, boolean userInitiated) {
         if (format == null || getPlayer() == null) {
             return;
         }
-        // Clear the old track before changing translation settings, which notify the renderer.
         getPlayer().setFormat(format);
-        getPlayerData().setFormat(format);
-        SubtitleTranslateData data = SubtitleTranslateData.instance(getContext());
-        boolean translate = !format.isDefault()
-                && SubtitleTrackPreference.shouldTranslate(getSubtitleLanguageCode(format));
-        if (data.isEnabled() != translate) {
-            data.setEnabled(translate);
+        if (userInitiated) {
+            mManualSubtitleVideoId = getVideo() != null ? getVideo().videoId : null;
+            if (!SubtitleTranslateData.instance(getContext()).isAutoTranslateEnabled()) {
+                getPlayerData().setFormat(format);
+                enableSubtitleForChannel(!format.isDefault());
+            }
         }
         getPlayer().setButtonState(R.id.lb_control_closed_captioning,
                 format.isDefault() ? PlayerUI.BUTTON_OFF : PlayerUI.BUTTON_ON);
-        enableSubtitleForChannel(!format.isDefault());
+    }
+
+    private void onSubtitleTranslateConfigChanged() {
+        SubtitleTranslateData data = SubtitleTranslateData.instance(getContext());
+        if (getPlayer() == null || getVideo() == null || isEmbedPlayer()) {
+            return;
+        }
+        if (data.isAutoTranslateEnabled() && data.isConfigured() && !isSubtitleSelected()) {
+            mAutoSubtitleVideoId = null;
+            mManualSubtitleVideoId = null;
+            applyAutoSubtitleSelection(getVideo());
+        }
+        setSubtitleButtonState();
     }
 
     private void onSubtitleLongClicked() {
@@ -261,6 +313,8 @@ public class PlayerUIController extends BasePlayerController {
 
         AppDialogPresenter settingsPresenter = getAppDialogPresenter();
 
+        AppDialogUtil.appendSubtitleTranslateOptions(settingsPresenter, getContext(), this::onSubtitleTranslateConfigChanged);
+
         settingsPresenter.appendSingleButton(UiOptionItem.from(subtitlesOrigCategoryTitle, optionItem -> {
             List<FormatItem> subtitleFormats = getPlayer().getSubtitleFormats();
             List<FormatItem> subtitleOrigFormats = Helpers.filter(subtitleFormats,
@@ -268,7 +322,7 @@ public class PlayerUIController extends BasePlayerController {
             reorderSubtitles(subtitleOrigFormats);
             settingsPresenter.appendRadioCategory(subtitlesOrigCategoryTitle,
                     UiOptionItem.from(subtitleOrigFormats,
-                            option -> selectSubtitleFormat(UiOptionItem.toFormat(option)),
+                            option -> applySubtitleFormat(UiOptionItem.toFormat(option), true),
                             getContext().getString(R.string.subtitles_disabled)));
             settingsPresenter.showDialog();
         }));
@@ -280,14 +334,12 @@ public class PlayerUIController extends BasePlayerController {
             reorderSubtitles(subtitleAutoFormats);
             settingsPresenter.appendRadioCategory(subtitlesAutoCategoryTitle,
                     UiOptionItem.from(subtitleAutoFormats,
-                            option -> selectSubtitleFormat(UiOptionItem.toFormat(option)),
+                            option -> applySubtitleFormat(UiOptionItem.toFormat(option), true),
                             getContext().getString(R.string.subtitles_disabled)));
             settingsPresenter.showDialog();
         }));
 
         settingsPresenter.appendSingleSwitch(AppDialogUtil.createSubtitleChannelOption(getContext()));
-
-        AppDialogUtil.appendSubtitleTranslateOptions(settingsPresenter, getContext());
 
         OptionCategory stylesCategory = AppDialogUtil.createSubtitleStylesCategory(getContext());
         settingsPresenter.appendRadioCategory(stylesCategory.title, stylesCategory.options);
@@ -354,6 +406,10 @@ public class PlayerUIController extends BasePlayerController {
 
         getPlayer().updateEndingTime();
         applySoundOffButtonState();
+
+        if (!isEmbedPlayer() && SubtitleTranslateData.instance(getContext()).isAutoTranslateEnabled()) {
+            applyAutoSubtitleSelection(item);
+        }
     }
 
     @Override
@@ -413,6 +469,8 @@ public class PlayerUIController extends BasePlayerController {
     public void onEngineReleased() {
         Log.d(TAG, "Engine released. Disabling all callbacks...");
         mEngineReady = false;
+        mAutoSubtitleVideoId = null;
+        mManualSubtitleVideoId = null;
 
         disposeTimeouts();
     }
@@ -939,7 +997,10 @@ public class PlayerUIController extends BasePlayerController {
             return;
         }
 
-        getPlayer().setButtonState(R.id.lb_control_closed_captioning, isSubtitleEnabled() && isSubtitleSelected() ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
+        boolean enabled = SubtitleTranslateData.instance(getContext()).isAutoTranslateEnabled()
+                ? isSubtitleSelected()
+                : isSubtitleEnabled() && isSubtitleSelected();
+        getPlayer().setButtonState(R.id.lb_control_closed_captioning, enabled ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
     }
 
     private void startTempBackgroundMode(Class<?> clazz) {

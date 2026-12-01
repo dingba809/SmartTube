@@ -537,34 +537,103 @@ public class AppDialogUtil {
      * Shared by the player's subtitle dialog and the subtitle settings screen.
      */
     public static void appendSubtitleTranslateOptions(AppDialogPresenter presenter, Context context) {
+        appendSubtitleTranslateOptions(presenter, context, null);
+    }
+
+    /**
+     * Shared by the player's subtitle dialog and the subtitle settings screen.
+     */
+    public static void appendSubtitleTranslateOptions(AppDialogPresenter presenter, Context context, Runnable onConfigUpdated) {
         SubtitleTranslateData data = SubtitleTranslateData.instance(context);
 
         presenter.appendSingleSwitch(UiOptionItem.from(
                 context.getString(R.string.subtitle_translate_enable),
-                option -> data.setEnabled(option.isSelected()),
-                data.isEnabled()));
+                option -> {
+                    data.setAutoTranslateEnabled(option.isSelected());
+                    if (onConfigUpdated != null) {
+                        onConfigUpdated.run();
+                    }
+                },
+                data.isAutoTranslateEnabled()));
 
-        List<OptionItem> modes = new ArrayList<>();
-        modes.add(UiOptionItem.from(context.getString(R.string.subtitle_translate_bilingual),
-                option -> data.setBilingual(true), data.isBilingual()));
-        modes.add(UiOptionItem.from(context.getString(R.string.subtitle_translate_translation_only),
-                option -> data.setBilingual(false), !data.isBilingual()));
-        presenter.appendRadioCategory(context.getString(R.string.subtitle_translate_mode), modes);
+        presenter.appendSingleSwitch(UiOptionItem.from(
+                context.getString(R.string.subtitle_translate_bilingual_switch),
+                option -> data.setBilingual(option.isSelected()),
+                data.isBilingual()));
+
+        presenter.appendSingleButton(UiOptionItem.from(
+                createTranslateApiButtonTitle(context, data),
+                option -> showTranslateSettingsDialog(presenter, context, onConfigUpdated)));
+    }
+
+    private static void showTranslateSettingsDialog(AppDialogPresenter presenter, Context context, Runnable onConfigUpdated) {
+        SubtitleTranslateData data = SubtitleTranslateData.instance(context);
+        String unconfigured = context.getString(R.string.subtitle_translate_unconfigured);
+        String configured = context.getString(R.string.subtitle_translate_configured);
+
+        String urlValue = isBlank(data.getApiUrl()) ? unconfigured : data.getApiUrl().trim();
+        presenter.appendSingleButton(UiOptionItem.from(
+                context.getString(R.string.subtitle_translate_api_url) + ": " + urlValue,
+                option -> SimpleEditDialog.show(context,
+                        context.getString(R.string.subtitle_translate_api_url),
+                        TRANSLATE_API_URL_HINT,
+                        data.getApiUrl(),
+                        url -> {
+                            data.setApiUrl(url.trim());
+                            notifyAndRefreshTranslateSettings(presenter, context, onConfigUpdated);
+                            return true;
+                        })));
+
+        String keyValue = isBlank(data.getApiKey()) ? unconfigured : configured;
+        presenter.appendSingleButton(UiOptionItem.from(
+                context.getString(R.string.subtitle_translate_api_key) + ": " + keyValue,
+                option -> SimpleEditDialog.showOptionalPassword(context,
+                        context.getString(R.string.subtitle_translate_api_key),
+                        data.getApiKey(),
+                        key -> {
+                            data.setApiKey(key.trim());
+                            notifyAndRefreshTranslateSettings(presenter, context, onConfigUpdated);
+                            return true;
+                        })));
+
+        String modelValue = isBlank(data.getModel()) ? unconfigured : data.getModel().trim();
+        presenter.appendSingleButton(UiOptionItem.from(
+                context.getString(R.string.subtitle_translate_model) + ": " + modelValue,
+                option -> SimpleEditDialog.show(context,
+                        context.getString(R.string.subtitle_translate_model),
+                        TRANSLATE_MODEL_HINT,
+                        data.getModel(),
+                        model -> {
+                            data.setModel(model.trim());
+                            notifyAndRefreshTranslateSettings(presenter, context, onConfigUpdated);
+                            return true;
+                        })));
 
         List<OptionItem> languages = new ArrayList<>();
         for (String language : SubtitleTranslateData.TARGET_LANGUAGES) {
             languages.add(UiOptionItem.from(language,
-                    option -> data.setTargetLanguage(language), language.equals(data.getTargetLanguage())));
+                    option -> {
+                        data.setTargetLanguage(language);
+                        if (onConfigUpdated != null) {
+                            onConfigUpdated.run();
+                        }
+                    },
+                    language.equals(data.getTargetLanguage())));
         }
         presenter.appendRadioCategory(context.getString(R.string.subtitle_translate_language), languages);
 
         presenter.appendSingleButton(UiOptionItem.from(
-                createTranslateApiButtonTitle(context, data),
-                option -> showTranslateApiDialog(context)));
-
-        presenter.appendSingleButton(UiOptionItem.from(
                 context.getString(R.string.subtitle_translate_test),
                 option -> testTranslateConnection(context)));
+
+        presenter.showDialog(context.getString(R.string.subtitle_translate_api));
+    }
+
+    private static void notifyAndRefreshTranslateSettings(AppDialogPresenter presenter, Context context, Runnable onConfigUpdated) {
+        if (onConfigUpdated != null) {
+            onConfigUpdated.run();
+        }
+        showTranslateSettingsDialog(presenter, context, onConfigUpdated);
     }
 
     private static void testTranslateConnection(Context context) {
@@ -588,51 +657,15 @@ public class AppDialogUtil {
     }
 
     private static CharSequence createTranslateApiButtonTitle(Context context, SubtitleTranslateData data) {
-        String model = data.getModel();
         String title = context.getString(R.string.subtitle_translate_api);
-
-        return model == null || model.trim().isEmpty() ? title : title + ": " + model.trim();
+        if (data.isConfigured()) {
+            return title + " (" + data.getModel().trim() + ")";
+        }
+        return title + " (" + context.getString(R.string.subtitle_translate_unconfigured) + ")";
     }
 
-    private static void showTranslateApiDialog(Context context) {
-        SubtitleTranslateData data = SubtitleTranslateData.instance(context);
-
-        SimpleEditDialog.show(context,
-                context.getString(R.string.subtitle_translate_api_url),
-                TRANSLATE_API_URL_HINT,
-                data.getApiUrl(),
-                url -> {
-                    data.setApiUrl(url.trim());
-                    showTranslateApiKeyDialog(context);
-                    return true;
-                });
-    }
-
-    private static void showTranslateApiKeyDialog(Context context) {
-        SubtitleTranslateData data = SubtitleTranslateData.instance(context);
-
-        // Optional: local model servers (Ollama, LM Studio) need no key.
-        SimpleEditDialog.showOptionalPassword(context,
-                context.getString(R.string.subtitle_translate_api_key),
-                data.getApiKey(),
-                key -> {
-                    data.setApiKey(key.trim());
-                    showTranslateModelDialog(context);
-                    return true;
-                });
-    }
-
-    private static void showTranslateModelDialog(Context context) {
-        SubtitleTranslateData data = SubtitleTranslateData.instance(context);
-
-        SimpleEditDialog.show(context,
-                context.getString(R.string.subtitle_translate_model),
-                TRANSLATE_MODEL_HINT,
-                data.getModel(),
-                model -> {
-                    data.setModel(model.trim());
-                    return true;
-                });
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     @TargetApi(19)

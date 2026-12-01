@@ -37,6 +37,7 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.VideoTrack
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.ExoUtils;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
+import com.liskovsoft.smartyoutubetv2.common.prefs.SubtitleTranslateData;
 
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
@@ -85,7 +86,10 @@ public class ExoPlayerController implements Player.EventListener, LiveStateProvi
         PlayerData playerData = PlayerData.instance(mContext);
         mTrackSelectorManager.selectTrack(FormatItem.toMediaTrack(playerData.getFormat(FormatItem.TYPE_VIDEO)));
         mTrackSelectorManager.selectTrack(FormatItem.toMediaTrack(playerData.getFormat(FormatItem.TYPE_AUDIO)));
-        mTrackSelectorManager.selectTrack(FormatItem.toMediaTrack(playerData.getFormat(FormatItem.TYPE_SUBTITLE)));
+        FormatItem subtitleFormat = SubtitleTranslateData.instance(mContext).isAutoTranslateEnabled()
+                ? FormatItem.SUBTITLE_NONE
+                : playerData.getFormat(FormatItem.TYPE_SUBTITLE);
+        mTrackSelectorManager.selectTrack(FormatItem.toMediaTrack(subtitleFormat));
     }
 
     public void openSabr(MediaItemFormatInfo formatInfo) {

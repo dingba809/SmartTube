@@ -22,10 +22,14 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.VideoActionPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.SubtitlePrefetcher;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.SubtitleTrackPreference;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import io.reactivex.disposables.Disposable;
 
@@ -278,8 +282,9 @@ public class VideoLoaderController extends BasePlayerController {
 
         getVideo().sync(formatInfo);
 
-        // Keeps the caption track urls around so subtitles can be translated ahead of playback.
+        // Keeps the caption track urls and original audio language around for auto subtitle selection and prefetch.
         SubtitlePrefetcher.instance().setSubtitles(formatInfo.getSubtitles());
+        SubtitlePrefetcher.instance().setOriginalAudioLanguage(extractOriginalAudioLanguage(formatInfo));
 
         // Fix stretched video for a couple milliseconds (before the onVideoSizeChanged gets called)
         applyAspectRatio(formatInfo);
@@ -333,6 +338,22 @@ public class VideoLoaderController extends BasePlayerController {
         }
 
         player.showBackground(bgImageUrl); // remove bg (if video playing) or set another bg
+    }
+
+    private static String extractOriginalAudioLanguage(MediaItemFormatInfo formatInfo) {
+        if (formatInfo.getAdaptiveFormats() == null) {
+            return null;
+        }
+        List<String> audioLanguages = new ArrayList<>();
+        for (MediaFormat format : formatInfo.getAdaptiveFormats()) {
+            if (format == null || format.getMimeType() == null || !format.getMimeType().startsWith("audio/")) {
+                continue;
+            }
+            if (format.getLanguage() != null) {
+                audioLanguages.add(format.getLanguage());
+            }
+        }
+        return SubtitleTrackPreference.extractOriginalAudioLanguage(audioLanguages);
     }
 
     private void reloadVideo(int delayMs) {

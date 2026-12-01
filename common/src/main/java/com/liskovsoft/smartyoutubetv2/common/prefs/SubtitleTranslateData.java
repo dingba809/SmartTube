@@ -18,12 +18,14 @@ public class SubtitleTranslateData extends DataSaverBase {
             "Español", "Français", "Deutsch", "Português", "Русский",
             "العربية", "हिन्दी", "ไทย", "Tiếng Việt", "Bahasa Indonesia"
     };
-    private static final int ENABLED = 0;
+    private static final int ENABLED = 0; // legacy key, kept unused so old per-track state never overrides auto-translate
     private static final int API_URL = 1;
     private static final int API_KEY = 2;
     private static final int MODEL = 3;
     private static final int TARGET_LANGUAGE = 4;
-    private static final int BILINGUAL = 5;
+    private static final int BILINGUAL = 5; // legacy key, kept unused so old default (true) never overrides translation-only default
+    private static final int AUTO_TRANSLATE = 6;
+    private static final int BILINGUAL_MODE = 7;
     @SuppressLint("StaticFieldLeak")
     private static SubtitleTranslateData sInstance;
 
@@ -39,12 +41,20 @@ public class SubtitleTranslateData extends DataSaverBase {
         return sInstance;
     }
 
+    public boolean isAutoTranslateEnabled() {
+        return getBoolean(AUTO_TRANSLATE, true);
+    }
+
+    public void setAutoTranslateEnabled(boolean enable) {
+        setBoolean(AUTO_TRANSLATE, enable);
+    }
+
     public boolean isEnabled() {
-        return getBoolean(ENABLED, false);
+        return isAutoTranslateEnabled();
     }
 
     public void setEnabled(boolean enable) {
-        setBoolean(ENABLED, enable);
+        setAutoTranslateEnabled(enable);
     }
 
     public String getApiUrl() {
@@ -80,11 +90,11 @@ public class SubtitleTranslateData extends DataSaverBase {
     }
 
     public boolean isBilingual() {
-        return getBoolean(BILINGUAL, true);
+        return getBoolean(BILINGUAL_MODE, false);
     }
 
     public void setBilingual(boolean bilingual) {
-        setBoolean(BILINGUAL, bilingual);
+        setBoolean(BILINGUAL_MODE, bilingual);
     }
 
     public boolean isConfigured() {
