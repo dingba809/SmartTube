@@ -511,6 +511,43 @@ public class SubtitleTranslationTest {
     }
 
     @Test
+    public void chineseOriginalAudioWithEnglishAutoDubAsrNeverTriggersAiTranslation() {
+        List<SubtitleTrackPreference.Track> tracks = Arrays.asList(
+                new SubtitleTrackPreference.Track("a.en", "en", true, false, false, 0),
+                new SubtitleTrackPreference.Track("a.en", "zh-Hans", false, true, false, 1));
+
+        SubtitleTrackPreference.Decision autoDecision = SubtitleTrackPreference.decide(
+                tracks, "zh\u2010hant (original)", "简体中文", true);
+        assertEquals(SubtitleTrackPreference.Action.NONE, autoDecision.action);
+        assertTrue(autoDecision.isNone());
+    }
+
+    @Test
+    public void dubTranscriptAsrIsIgnoredAsOriginalLanguageAndTranslationSource() {
+        String dubUrl = "https://www.youtube.com/api/timedtext?lang=en&variant=timing-optimized&kind=asr";
+        assertTrue(SubtitleTrackPreference.isDubTranscript(dubUrl));
+        assertFalse(SubtitleTrackPreference.isDubTranscript("https://www.youtube.com/api/timedtext?lang=ja&kind=asr"));
+
+        List<SubtitleTrackPreference.Track> tracks = Arrays.asList(
+                new SubtitleTrackPreference.Track("a.en", "en", true, false, true, 0),
+                new SubtitleTrackPreference.Track("a.ja", "ja", true, false, false, 1));
+
+        assertEquals("ja", SubtitleTrackPreference.detectOriginalLanguage(tracks, null));
+        SubtitleTrackPreference.Decision decision = SubtitleTrackPreference.decide(
+                tracks, null, "简体中文", true);
+        assertEquals(SubtitleTrackPreference.Action.AI_TRANSLATE, decision.action);
+        assertEquals(1, decision.index);
+    }
+
+    @Test
+    public void cantoneseAndMandarinCodesRecognizedAsChinese() {
+        assertFalse(SubtitleTrackPreference.shouldTranslate("zh-Hant", "简体中文"));
+        assertFalse(SubtitleTrackPreference.shouldTranslate("zh-CN", "简体中文"));
+        assertFalse(SubtitleTrackPreference.shouldTranslate("cmn-Hans", "简体中文"));
+        assertFalse(SubtitleTrackPreference.shouldTranslate("yue", "简体中文"));
+    }
+
+    @Test
     public void emptyOrNullTracksReturnNone() {
         assertTrue(SubtitleTrackPreference.decide(Collections.emptyList(), "en", "简体中文", true).isNone());
         assertTrue(SubtitleTrackPreference.decide(null, "en", "简体中文", true).isNone());
