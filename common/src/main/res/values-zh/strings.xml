@@ -78,6 +78,8 @@
     <string name="subtitle_translate_test_failed">测试失败，请检查 API 地址、密钥和模型名称</string>
     <string name="subtitle_translate_test_unconfigured">请先设置 API 地址和模型名称</string>
     <string name="subtitle_translate_loading">正在 AI 翻译字幕…</string>
+    <string name="subtitle_translate_buffering">AI 翻译缓冲中…</string>
+    <string name="subtitle_translate_pause_on_miss">译文未就绪时自动暂停缓冲</string>
     <string name="subtitle_translate_unconfigured_hint">AI 翻译尚未配置：请长按字幕键进入「AI 翻译配置」设置 API</string>
     <string name="action_search">搜索</string>
     <string name="settings_main_ui">用户界面</string>

@@ -97,11 +97,12 @@ public class SubtitleTranslationTest {
         assertNull(cache.get(null));
         assertNull(cache.get("x"));
 
-        for (int i = 0; i < 2000; i++) {
+        for (int i = 0; i < 6000; i++) {
             cache.put("line " + i, "译 " + i);
         }
 
-        assertEquals("译 1999", cache.get("line 1999"));
+        assertEquals("译 5999", cache.get("line 5999"));
+        assertEquals("译 1000", cache.get("line 1000"));
         assertNull(cache.get("line 0"));
     }
 
@@ -282,6 +283,83 @@ public class SubtitleTranslationTest {
         String message = SubtitleTranslator.buildBatchUserMessage(Arrays.asList("one", "two\nlines"));
 
         assertEquals("[1] one\n[2] two lines", message);
+    }
+
+    @Test
+    public void vttParserDeduplicatesYouTubeAsrAdjacentRepeatsAndPreservesTimestamps() {
+        String asrVtt = "WEBVTT\nKind: captions\nLanguage: en\n\n"
+                + "00:00:01.000 --> 00:00:03.500 align:start position:0%\n"
+                + "research is actually wild [music] and I\n\n"
+                + "00:00:03.500 --> 00:00:03.510 align:start position:0%\n"
+                + "research is actually wild [music] and I\n\n"
+                + "00:00:03.510 --> 00:00:06.200 align:start position:0%\n"
+                + "research is actually wild [music] and I\n"
+                + "love it so much. So what's the West\n\n"
+                + "00:00:06.200 --> 00:00:06.210 align:start position:0%\n"
+                + "love it so much. So what's the West\n\n"
+                + "00:00:06.210 --> 00:00:09.000 align:start position:0%\n"
+                + "love it so much. So what's the West\n"
+                + "supposed to take from all this? I keep\n";
+
+        List<SubtitleVttParser.CueEntry> entries = SubtitleVttParser.deduplicateEntries(
+                SubtitleVttParser.extractCueEntries(asrVtt));
+
+        assertEquals(3, entries.size());
+        assertEquals("research is actually wild [music] and I", entries.get(0).text);
+        assertEquals(1000L, entries.get(0).startMs);
+        assertEquals(3510L, entries.get(0).endMs);
+
+        assertEquals("love it so much. So what's the West", entries.get(1).text);
+        assertEquals(3510L, entries.get(1).startMs);
+        assertEquals(6210L, entries.get(1).endMs);
+
+        assertEquals("supposed to take from all this? I keep", entries.get(2).text);
+        assertEquals(6210L, entries.get(2).startMs);
+        assertEquals(9000L, entries.get(2).endMs);
+    }
+
+    @Test
+    public void vttParserFindIndexAtPositionLocatesResumeAndSeekPosition() {
+        List<SubtitleVttParser.CueEntry> entries = Arrays.asList(
+                new SubtitleVttParser.CueEntry(1000, 3000, "one"),
+                new SubtitleVttParser.CueEntry(3000, 6000, "two"),
+                new SubtitleVttParser.CueEntry(6000, 9000, "three"),
+                new SubtitleVttParser.CueEntry(9000, 12000, "four")
+        );
+
+        assertEquals(-1, SubtitleVttParser.findIndexAtPosition(Collections.emptyList(), 5000));
+        assertEquals(0, SubtitleVttParser.findIndexAtPosition(entries, 0));
+        assertEquals(0, SubtitleVttParser.findIndexAtPosition(entries, 2000));
+        // Cue at 7500ms is index 2 ("three"); backs up 1 entry to index 1 ("two").
+        assertEquals(1, SubtitleVttParser.findIndexAtPosition(entries, 7500));
+        // Beyond end clamps to last entry minus 1.
+        assertEquals(2, SubtitleVttParser.findIndexAtPosition(entries, 99000));
+    }
+
+    @Test
+    public void streamBatchParserEmitsLinesIncrementallyAndHandlesPartialChunks() {
+        List<String> streamed = new ArrayList<>();
+        SubtitleTranslator.StreamBatchParser parser = new SubtitleTranslator.StreamBatchParser(3);
+
+        parser.feed("```\n[1] 第一", (idx, text) -> streamed.add(idx + ":" + text));
+        assertTrue(streamed.isEmpty());
+
+        parser.feed("句\n[2] 第二句\n[3] ", (idx, text) -> streamed.add(idx + ":" + text));
+        assertEquals(Arrays.asList("0:第一句", "1:第二句"), streamed);
+
+        parser.feed("第三句", (idx, text) -> streamed.add(idx + ":" + text));
+        parser.finish((idx, text) -> streamed.add(idx + ":" + text));
+
+        assertEquals(Arrays.asList("0:第一句", "1:第二句", "2:第三句"), streamed);
+        assertEquals(Arrays.asList("第一句", "第二句", "第三句"), parser.getResults());
+    }
+
+    @Test
+    public void isTranslatableFiltersNonWords() {
+        assertFalse(SubtitleVttParser.isTranslatable(null));
+        assertFalse(SubtitleVttParser.isTranslatable("♪ ♫ ..."));
+        assertFalse(SubtitleVttParser.isTranslatable("12:34"));
+        assertTrue(SubtitleVttParser.isTranslatable("[music] hello"));
     }
 
     // ---- subtitle track preference ----

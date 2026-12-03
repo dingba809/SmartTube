@@ -26,6 +26,7 @@ public class SubtitleTranslateData extends DataSaverBase {
     private static final int BILINGUAL = 5; // legacy key, kept unused so old default (true) never overrides translation-only default
     private static final int AUTO_TRANSLATE = 6;
     private static final int BILINGUAL_MODE = 7;
+    private static final int PAUSE_ON_MISS = 8;
     @SuppressLint("StaticFieldLeak")
     private static SubtitleTranslateData sInstance;
 
@@ -95,6 +96,14 @@ public class SubtitleTranslateData extends DataSaverBase {
 
     public void setBilingual(boolean bilingual) {
         setBoolean(BILINGUAL_MODE, bilingual);
+    }
+
+    public boolean isPauseOnMissEnabled() {
+        return getBoolean(PAUSE_ON_MISS, false);
+    }
+
+    public void setPauseOnMissEnabled(boolean enable) {
+        setBoolean(PAUSE_ON_MISS, enable);
     }
 
     public boolean isConfigured() {

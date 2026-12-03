@@ -622,6 +622,11 @@ public class AppDialogUtil {
         }
         presenter.appendRadioCategory(context.getString(R.string.subtitle_translate_language), languages);
 
+        presenter.appendSingleSwitch(UiOptionItem.from(
+                context.getString(R.string.subtitle_translate_pause_on_miss),
+                option -> data.setPauseOnMissEnabled(option.isSelected()),
+                data.isPauseOnMissEnabled()));
+
         presenter.appendSingleButton(UiOptionItem.from(
                 context.getString(R.string.subtitle_translate_test),
                 option -> testTranslateConnection(context)));

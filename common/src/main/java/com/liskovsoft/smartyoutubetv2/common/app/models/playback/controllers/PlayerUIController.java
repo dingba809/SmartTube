@@ -35,6 +35,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMe
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter.VideoMenuCallback;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.AutoFrameRateSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.SubtitleManager;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.SubtitlePrefetcher;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.SubtitleTrackPreference;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.SubtitleTrack;
@@ -286,6 +287,9 @@ public class PlayerUIController extends BasePlayerController {
         }
         getPlayer().setButtonState(R.id.lb_control_closed_captioning,
                 format.isDefault() ? PlayerUI.BUTTON_OFF : PlayerUI.BUTTON_ON);
+        if (!format.isDefault()) {
+            SubtitleManager.notifyTrackSelected();
+        }
     }
 
     private void onSubtitleTranslateConfigChanged() {
@@ -419,6 +423,7 @@ public class PlayerUIController extends BasePlayerController {
         }
 
         getPlayer().updateEndingTime();
+        SubtitleManager.notifySeek(getPlayer().getPositionMs());
     }
 
     @Override

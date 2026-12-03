@@ -83,6 +83,8 @@
     <string name="subtitle_translate_test_failed">Test failed. Check API URL, key and model</string>
     <string name="subtitle_translate_test_unconfigured">Set API URL and model name first</string>
     <string name="subtitle_translate_loading">AI translating subtitles\u2026</string>
+    <string name="subtitle_translate_buffering">Buffering AI subtitles\u2026</string>
+    <string name="subtitle_translate_pause_on_miss">Auto-pause when translation lags</string>
     <string name="subtitle_translate_unconfigured_hint">AI translation not configured: long-press CC to set API</string>
     <string name="action_search">Search</string>
     <string name="settings_main_ui">User interface</string>

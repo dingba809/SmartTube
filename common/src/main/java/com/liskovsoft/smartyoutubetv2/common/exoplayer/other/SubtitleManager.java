@@ -4,8 +4,8 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build.VERSION;
-import android.util.Log;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.accessibility.CaptioningManager;
@@ -24,23 +24,25 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
-import com.liskovsoft.smartyoutubetv2.common.prefs.common.DataChangeBase.OnDataChange;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SubtitleTranslateData;
+import com.liskovsoft.smartyoutubetv2.common.prefs.common.DataChangeBase.OnDataChange;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SubtitleManager implements TextOutput, OnDataChange {
     private static final String TAG = SubtitleManager.class.getSimpleName();
-    /** How long playback may wait for the opening lines before giving up. */
-    private static final long PREFETCH_WAIT_MS = 15_000;
+    /** Max wait for initial opening lines; streaming typically resumes much sooner. */
+    private static final long PREFETCH_WAIT_MS = 12_000;
+    /** Max wait when buffering after a seek or when pause-on-miss is enabled. */
+    private static final long SEEK_WAIT_MS = 8_000;
     /** How many untranslated cues to log, to compare against what the prefetcher parsed. */
     private static final int LOGGED_MISSES = 3;
+    private static WeakReference<SubtitleManager> sActive = new WeakReference<>(null);
     private final SubtitleView mSubtitleView;
     private final Context mContext;
     private final List<SubtitleStyle> mSubtitleStyles = new ArrayList<>();
@@ -50,7 +52,6 @@ public class SubtitleManager implements TextOutput, OnDataChange {
     private final Runnable mRenderSubtitles = this::renderSubtitles;
     private final SubtitleTranslationCache mTranslationCache =
             new SubtitleTranslationCache(() -> Utils.post(mRenderSubtitles));
-    private final Set<String> mPendingTranslations = new HashSet<>();
     private final SubtitleTranslator mTranslator = new SubtitleTranslator();
     private SubtitleTextDeduplicator mDeduplicator = new SubtitleTextDeduplicator();
     private List<Cue> mLastCues = new ArrayList<>();
@@ -61,6 +62,10 @@ public class SubtitleManager implements TextOutput, OnDataChange {
     private boolean mReleased;
     private long mTranslationGeneration;
     private Runnable mResumePlayback;
+    private boolean mResumeWasPlaying;
+    private PlaybackView mPausedPlayer;
+    private String mFallbackInFlight;
+    private String mFallbackPending;
 
     public static class SubtitleStyle {
         public final int nameResId;
@@ -93,7 +98,27 @@ public class SubtitleManager implements TextOutput, OnDataChange {
         mPlayerData.setOnChange(this);
         mTranslateData.setOnChange(this);
         mTranslateConfig = buildTranslateConfig();
+        sActive = new WeakReference<>(this);
         configureSubtitleView();
+    }
+
+    public static void notifyTrackSelected() {
+        Utils.post(() -> {
+            SubtitleManager manager = sActive.get();
+            if (manager != null && !manager.mReleased) {
+                manager.updateSubtitleTrack();
+                manager.startPrefetchIfNeeded();
+            }
+        });
+    }
+
+    public static void notifySeek(long positionMs) {
+        Utils.post(() -> {
+            SubtitleManager manager = sActive.get();
+            if (manager != null && !manager.mReleased) {
+                manager.onSeek(positionMs);
+            }
+        });
     }
 
     @Override
@@ -130,10 +155,32 @@ public class SubtitleManager implements TextOutput, OnDataChange {
         }
     }
 
+    private void onSeek(long positionMs) {
+        if (mReleased || !isTranslationEnabled()) {
+            return;
+        }
+        mDeduplicator = new SubtitleTextDeduplicator();
+        if (!mPrefetchStarted) {
+            startPrefetchIfNeeded();
+            return;
+        }
+
+        final AtomicBoolean readyEarly = new AtomicBoolean(false);
+        long generation = mTranslationGeneration;
+        boolean started = SubtitlePrefetcher.instance().reposition(positionMs, mTranslationCache, () -> {
+            if (generation == mTranslationGeneration) {
+                readyEarly.set(true);
+                finishBufferingPause();
+            }
+        });
+        if (started && !readyEarly.get()) {
+            pauseForBuffering(SEEK_WAIT_MS, R.string.subtitle_translate_buffering);
+        }
+    }
+
     /**
-     * ExoPlayer is already loading this track, so its url is known and the whole file can be
-     * fetched and translated in batches before the cues reach us. Everything it produces lands
-     * in the cache, which is what makes playback appear instant.
+     * Downloads the subtitle file and streams batch translations starting from the current
+     * playback position so resume and seek positions are covered immediately.
      */
     private void startPrefetchIfNeeded() {
         if (mReleased || mPrefetchStarted || !isTranslationEnabled()) {
@@ -146,26 +193,70 @@ public class SubtitleManager implements TextOutput, OnDataChange {
             return;
         }
         mPrefetchStarted = true;
-        MessageHelpers.showMessage(mContext, R.string.subtitle_translate_loading);
-        boolean wasPlaying = player.getPlayWhenReady();
-        player.setPlayWhenReady(false);
+        long startPositionMs = Math.max(0, player.getPositionMs());
+        long generation = mTranslationGeneration;
+        final AtomicBoolean readyEarly = new AtomicBoolean(false);
+        pauseForBuffering(PREFETCH_WAIT_MS, R.string.subtitle_translate_loading);
+        SubtitlePrefetcher.instance().start(mTranslateData.getApiUrl(), mTranslateData.getApiKey(),
+                mTranslateData.getModel(), mTranslateData.getTargetLanguage(),
+                selected.getFormatId(), selected.getLanguage(), startPositionMs, mTranslationCache, () -> {
+                    if (generation == mTranslationGeneration) {
+                        readyEarly.set(true);
+                        finishBufferingPause();
+                    }
+                });
+        if (readyEarly.get()) {
+            finishBufferingPause();
+        }
+    }
+
+    private void pauseForBuffering(long timeoutMs, int messageResId) {
+        PlaybackView player = PlaybackPresenter.instance(mContext).getPlayer();
+        if (player == null) {
+            return;
+        }
+
+        if (mResumePlayback == null) {
+            mResumeWasPlaying = player.getPlayWhenReady();
+            mPausedPlayer = player;
+            if (mResumeWasPlaying) {
+                player.setPlayWhenReady(false);
+                MessageHelpers.showMessage(mContext, messageResId);
+            }
+        } else {
+            Utils.removeCallbacks(mResumePlayback);
+        }
+
+        if (!mResumeWasPlaying) {
+            mResumePlayback = null;
+            return;
+        }
+
         long generation = mTranslationGeneration;
         final AtomicBoolean resumed = new AtomicBoolean();
         Runnable resume = () -> {
             if (generation == mTranslationGeneration && resumed.compareAndSet(false, true)) {
                 Utils.removeCallbacks(mResumePlayback);
                 mResumePlayback = null;
+                boolean shouldResume = mResumeWasPlaying;
+                PlaybackView targetPlayer = mPausedPlayer;
+                mResumeWasPlaying = false;
+                mPausedPlayer = null;
                 renderSubtitles();
-                if (wasPlaying && PlaybackPresenter.instance(mContext).getPlayer() == player) {
-                    player.setPlayWhenReady(true);
+                if (shouldResume && targetPlayer != null
+                        && PlaybackPresenter.instance(mContext).getPlayer() == targetPlayer) {
+                    targetPlayer.setPlayWhenReady(true);
                 }
             }
         };
         mResumePlayback = resume;
-        Utils.postDelayed(resume, PREFETCH_WAIT_MS);
-        SubtitlePrefetcher.instance().start(mTranslateData.getApiUrl(), mTranslateData.getApiKey(),
-                mTranslateData.getModel(), mTranslateData.getTargetLanguage(),
-                selected.getFormatId(), selected.getLanguage(), mTranslationCache, resume);
+        Utils.postDelayed(resume, timeoutMs);
+    }
+
+    private void finishBufferingPause() {
+        if (mResumePlayback != null) {
+            mResumePlayback.run();
+        }
     }
 
     private void updateSubtitleTrack() {
@@ -186,12 +277,11 @@ public class SubtitleManager implements TextOutput, OnDataChange {
 
     private void resetTranslation() {
         // Finish only a pause owned by this manager, then invalidate every old-track callback.
-        if (mResumePlayback != null) {
-            mResumePlayback.run();
-        }
+        finishBufferingPause();
         mTranslationGeneration++;
         mTranslationCache.clear();
-        mPendingTranslations.clear();
+        mFallbackInFlight = null;
+        mFallbackPending = null;
         SubtitlePrefetcher.instance().stop();
         mPrefetchStarted = false;
         mMissLogged = 0;
@@ -203,11 +293,16 @@ public class SubtitleManager implements TextOutput, OnDataChange {
         }
 
         if (!isTranslationEnabled()) {
+            mSubtitleView.setItalic(false);
             mSubtitleView.setCues(mLastCues);
             return;
         }
 
         List<Cue> rendered = new ArrayList<>();
+        boolean hasTranslated = false;
+        boolean hasMiss = false;
+        PlaybackView player = PlaybackPresenter.instance(mContext).getPlayer();
+        long positionMs = player != null ? player.getPositionMs() : 0;
 
         for (Cue cue : mLastCues) {
             if (cue.text == null) {
@@ -218,6 +313,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
             String translation = mTranslationCache.get(source);
 
             if (translation != null) {
+                hasTranslated = true;
                 rendered.add(new Cue(join(source, translation)));
             } else {
                 if (mMissLogged < LOGGED_MISSES) {
@@ -225,38 +321,76 @@ public class SubtitleManager implements TextOutput, OnDataChange {
                     Log.i(TAG, "cache miss: [" + source + "]");
                 }
 
-                requestTranslation(source);
-
-                // Keep the original on screen until the translation lands, but only when the
-                // user asked for both lines: in translation only mode showing the original
-                // first looks like the subtitle flickering between two languages.
-                if (mTranslateData.isBilingual()) {
-                    rendered.add(cue);
+                if (SubtitleVttParser.isTranslatable(source)) {
+                    hasMiss = true;
+                    if (!SubtitlePrefetcher.instance().isTranslating(source)) {
+                        requestFallbackTranslation(source);
+                    }
                 }
+
+                // Temporarily keep the original subtitle visible while streaming translation catches up.
+                rendered.add(cue);
             }
         }
 
+        if (hasMiss && player != null) {
+            if (SubtitlePrefetcher.instance().isLaggingBehind(positionMs)) {
+                long generation = mTranslationGeneration;
+                SubtitlePrefetcher.instance().reposition(positionMs, mTranslationCache, () -> {
+                    if (generation == mTranslationGeneration) {
+                        finishBufferingPause();
+                    }
+                });
+            }
+            if (mTranslateData.isPauseOnMissEnabled() && mResumePlayback == null && player.getPlayWhenReady()) {
+                pauseForBuffering(SEEK_WAIT_MS, R.string.subtitle_translate_buffering);
+            }
+        } else if (!hasMiss && mResumePlayback != null && hasTranslated) {
+            finishBufferingPause();
+        }
+
+        mSubtitleView.setItalic(hasTranslated);
         mSubtitleView.setCues(rendered);
     }
 
-    private void requestTranslation(String source) {
-        if (!isTranslatable(source) || !mPendingTranslations.add(source)) {
+    /**
+     * Single-slot latest-only fallback translation: if a newer cue misses while a fallback call
+     * is already in flight, stale queued lines are replaced instead of piling up behind audio.
+     */
+    private void requestFallbackTranslation(String source) {
+        if (!SubtitleVttParser.isTranslatable(source)) {
             return;
         }
+        if (source.equals(mFallbackInFlight)) {
+            return;
+        }
+        if (mFallbackInFlight != null) {
+            mFallbackPending = source;
+            return;
+        }
+        dispatchFallbackTranslation(source);
+    }
 
+    private void dispatchFallbackTranslation(String source) {
+        mFallbackInFlight = source;
         long generation = mTranslationGeneration;
         mTranslator.translate(mTranslateData.getApiUrl(), mTranslateData.getApiKey(), mTranslateData.getModel(),
                 mTranslateData.getTargetLanguage(), source, translation -> {
                     if (generation != mTranslationGeneration) {
                         return;
                     }
-                    mPendingTranslations.remove(source);
+                    mFallbackInFlight = null;
 
-                    if (translation == null) {
-                        return;
+                    if (translation != null) {
+                        mTranslationCache.put(source, translation);
                     }
 
-                    mTranslationCache.put(source, translation);
+                    String next = mFallbackPending;
+                    mFallbackPending = null;
+                    if (next != null && mTranslationCache.get(next) == null
+                            && !SubtitlePrefetcher.instance().isTranslating(next)) {
+                        dispatchFallbackTranslation(next);
+                    }
                 });
     }
 
@@ -289,25 +423,20 @@ public class SubtitleManager implements TextOutput, OnDataChange {
         return mTranslateData.isBilingual() ? source + "\n" + translation : translation;
     }
 
-    /** Skip lines that hold no words (music notes, timestamps) to save API calls. */
-    private static boolean isTranslatable(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            if (Character.isLetter(text.charAt(i))) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     public void release() {
         mReleased = true;
+        if (sActive.get() == this) {
+            sActive.clear();
+        }
         mPlayerData.removeOnChange(this);
         mTranslateData.removeOnChange(this);
         Utils.removeCallbacks(mResumePlayback, mRenderSubtitles);
         mResumePlayback = null;
+        mResumeWasPlaying = false;
+        mPausedPlayer = null;
         mTranslationGeneration++;
-        mPendingTranslations.clear();
+        mFallbackInFlight = null;
+        mFallbackPending = null;
         SubtitlePrefetcher.instance().stop();
     }
 
