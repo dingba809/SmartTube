@@ -31,7 +31,12 @@ for abi in universal arm64-v8a armeabi-v7a x86; do
     "$apksigner" sign --ks "$keystore" --ks-key-alias smarttube-ai \
         --ks-pass env:FORK_APK_KEY_PASSWORD --v4-signing-enabled false "$apk"
     signature=$("$apksigner" verify --print-certs "$apk")
-    grep -Fxq "Signer #1 certificate SHA-256 digest: $FORK_APK_CERT_SHA256" <<< "$signature"
+    fingerprints=$(awk '/[Ss]igner.*certificate SHA-256 digest:/ && !/^Source Stamp/ {print tolower($NF)}' \
+        <<< "$signature" | sort -u)
+    if [[ "$fingerprints" != "$FORK_APK_CERT_SHA256" ]]; then
+        echo "::error::Unexpected signing certificate for the $abi APK."
+        exit 1
+    fi
 
     badging=$("$tools/aapt" dump badging "$apk")
     if [[ ! "$badging" =~ $package_pattern ]]; then
