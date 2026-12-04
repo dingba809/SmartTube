@@ -73,6 +73,13 @@ android {
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a'
         }
+
+        // GitHub release runs can publish fork changes between upstream Stable versions.
+        def forkReleaseBuild = providers.gradleProperty('forkReleaseBuild').orNull
+        if (forkReleaseBuild != null) {
+            versionCode 1000000 + forkReleaseBuild.toInteger()
+            versionName "${versionName}-ai.${forkReleaseBuild}"
+        }
     }
 
     // https://stackoverflow.com/questions/37382057/android-apk-how-to-exclude-a-so-file-from-a-3rd-party-dependency-using-gradle
