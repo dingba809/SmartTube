@@ -211,6 +211,15 @@ public class SubtitleTranslationTest {
     }
 
     @Test
+    public void translationOnlyHidesPendingWordsAndKeepsNonSpeechCues() {
+        assertNull(SubtitleManager.displayText("hello", null, false));
+        assertEquals("你好", SubtitleManager.displayText("hello", "你好", false));
+        assertEquals("♪ 123", SubtitleManager.displayText("♪ 123", null, false));
+        assertEquals("hello", SubtitleManager.displayText("hello", null, true));
+        assertEquals("hello\n你好", SubtitleManager.displayText("hello", "你好", true));
+    }
+
+    @Test
     public void laterBatchTranslationsNotifyTheDisplay() {
         List<String> displayed = new ArrayList<>();
         SubtitleTranslationCache[] holder = new SubtitleTranslationCache[1];
@@ -260,6 +269,45 @@ public class SubtitleTranslationTest {
         }
 
         return result;
+    }
+
+    @Test
+    public void partialBatchRetriesOnlyMissingLinesAndDoesNotCancelActiveRange() {
+        List<List<String>> requests = new ArrayList<>();
+        List<SubtitleTranslator.OnTranslateBatch> callbacks = new ArrayList<>();
+        SubtitlePrefetcher prefetcher = new SubtitlePrefetcher(new SubtitleTranslator() {
+            @Override
+            public void translateBatchStream(String url, String key, String model, String language,
+                                             List<String> texts, OnBatchLine line, OnTranslateBatch complete) {
+                requests.add(texts);
+                callbacks.add(complete);
+            }
+        });
+        List<SubtitleVttParser.CueEntry> entries = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            entries.add(new SubtitleVttParser.CueEntry(i * 1000, i * 1000 + 999, "line" + i));
+        }
+        List<String> changes = new ArrayList<>();
+        SubtitleTranslationCache cache = new SubtitleTranslationCache(() -> changes.add("render"));
+        prefetcher.startEntries(entries, cache, null);
+        assertFalse(prefetcher.isLaggingBehind(9000));
+        assertTrue(prefetcher.isLaggingBehind(16000));
+        callbacks.get(0).onTranslate(Collections.nCopies(9, "译文"));
+        assertEquals(Collections.singletonList("line9"), requests.get(1));
+        assertTrue(prefetcher.isTranslating("line9"));
+        changes.clear();
+        callbacks.get(1).onTranslate(null);
+        assertFalse(prefetcher.isTranslating("line9"));
+        assertEquals(1, changes.size());
+        assertEquals("line10", requests.get(2).get(0));
+        callbacks.get(2).onTranslate(null);
+        assertEquals(requests.get(2), requests.get(3));
+    }
+
+    @Test
+    public void numberedVariantsAndMalformedIndexesKeepTheirSlots() {
+        assertEquals(Arrays.asList("你好", null, "再见", "明天"),
+                SubtitleTranslator.parseBatch("1. 你好\n[999999999999] 忽略\n【3】再见\n4) 明天", 4));
     }
 
     @Test

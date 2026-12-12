@@ -59,7 +59,8 @@ public class SubtitleTranslator {
     private static final long BATCH_TIMEOUT_SEC = 60;
     private static final long BATCH_READ_TIMEOUT_SEC = 30;
     /** Numbered answers like {@code [1] 你好}. */
-    private static final Pattern BATCH_LINE = Pattern.compile("^\\[(\\d+)]\\s*(.+)$");
+    private static final Pattern BATCH_LINE = Pattern.compile(
+            "^(?:\\[(\\d{1,6})]|【(\\d{1,6})】|(\\d{1,6})[.)、]\\s+)\\s*(.+)$");
     // Serial execution keeps the line order and stays clear of provider rate limits.
     private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
     private OkHttpClient mSingleClient;
@@ -362,9 +363,11 @@ public class SubtitleTranslator {
             if (!matcher.matches()) {
                 return;
             }
-            int index = Integer.parseInt(matcher.group(1)) - 1;
+            String number = matcher.group(1) != null ? matcher.group(1)
+                    : matcher.group(2) != null ? matcher.group(2) : matcher.group(3);
+            int index = Integer.parseInt(number) - 1;
             if (index >= 0 && index < mResults.size()) {
-                String text = sanitize(matcher.group(2));
+                String text = sanitize(matcher.group(4));
                 if (text != null) {
                     mResults.set(index, text);
                     if (consumer != null) {
@@ -465,27 +468,10 @@ public class SubtitleTranslator {
      * One entry per requested line. Unparsable answers simply stay null.
      */
     static List<String> parseBatch(String responseBody, int size) {
-        List<String> result = new ArrayList<>(Collections.nCopies(size, (String) null));
-
-        if (responseBody == null) {
-            return result;
-        }
-
-        for (String line : responseBody.replace("```", "").split("\n")) {
-            Matcher matcher = BATCH_LINE.matcher(line.trim());
-
-            if (!matcher.matches()) {
-                continue;
-            }
-
-            int index = Integer.parseInt(matcher.group(1)) - 1;
-
-            if (index >= 0 && index < size) {
-                result.set(index, sanitize(matcher.group(2)));
-            }
-        }
-
-        return result;
+        StreamBatchParser parser = new StreamBatchParser(size);
+        parser.feed(responseBody, null);
+        parser.finish(null);
+        return parser.getResults();
     }
 
     static String parse(String responseBody) {

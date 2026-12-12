@@ -160,6 +160,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
             return;
         }
         mDeduplicator = new SubtitleTextDeduplicator();
+        mFallbackPending = null;
         if (!mPrefetchStarted) {
             startPrefetchIfNeeded();
             return;
@@ -312,9 +313,12 @@ public class SubtitleManager implements TextOutput, OnDataChange {
             String source = cue.text.toString();
             String translation = mTranslationCache.get(source);
 
+            String display = displayText(source, translation, mTranslateData.isBilingual());
+            if (display != null) {
+                rendered.add(new Cue(display));
+            }
             if (translation != null) {
                 hasTranslated = true;
-                rendered.add(new Cue(join(source, translation)));
             } else {
                 if (mMissLogged < LOGGED_MISSES) {
                     mMissLogged++;
@@ -327,9 +331,6 @@ public class SubtitleManager implements TextOutput, OnDataChange {
                         requestFallbackTranslation(source);
                     }
                 }
-
-                // Temporarily keep the original subtitle visible while streaming translation catches up.
-                rendered.add(cue);
             }
         }
 
@@ -419,8 +420,11 @@ public class SubtitleManager implements TextOutput, OnDataChange {
                 : SubtitleTrackPreference.languageCodeOf(selected.getFormatId());
     }
 
-    private CharSequence join(String source, String translation) {
-        return mTranslateData.isBilingual() ? source + "\n" + translation : translation;
+    static String displayText(String source, String translation, boolean bilingual) {
+        if (translation == null) {
+            return bilingual || !SubtitleVttParser.isTranslatable(source) ? source : null;
+        }
+        return bilingual ? source + "\n" + translation : translation;
     }
 
     public void release() {

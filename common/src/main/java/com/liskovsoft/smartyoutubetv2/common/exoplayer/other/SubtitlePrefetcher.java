@@ -33,7 +33,7 @@ public class SubtitlePrefetcher {
     private static final int LAG_JUMP_THRESHOLD = 4;
     private static final long DOWNLOAD_TIMEOUT_SEC = 30;
     private static SubtitlePrefetcher sInstance;
-    private final SubtitleTranslator mTranslator = new SubtitleTranslator();
+    private final SubtitleTranslator mTranslator;
     private final Set<String> mInFlightTexts = new HashSet<>();
     private volatile boolean mStopped = true;
     private String mTrackId;
@@ -45,8 +45,17 @@ public class SubtitlePrefetcher {
     private long mGeneration;
     private List<MediaSubtitle> mSubtitles;
     private List<CueEntry> mEntries;
+    private long mStartPositionMs;
     private int mNextIndex = -1;
     private String mOriginalAudioLanguage;
+
+    public SubtitlePrefetcher() {
+        this(new SubtitleTranslator());
+    }
+
+    SubtitlePrefetcher(SubtitleTranslator translator) {
+        mTranslator = translator;
+    }
 
     public static SubtitlePrefetcher instance() {
         if (sInstance == null) {
@@ -110,6 +119,7 @@ public class SubtitlePrefetcher {
         }
 
         stop();
+        mStartPositionMs = startPositionMs;
         mTrackId = trackId;
         mTrackName = trackName;
         mApiUrl = apiUrl;
@@ -140,15 +150,20 @@ public class SubtitlePrefetcher {
                 if (generation != mGeneration || mStopped) {
                     return;
                 }
-                mEntries = entries;
-                if (entries.isEmpty()) {
-                    runOnReady(onReady);
-                    return;
-                }
-                int startIdx = SubtitleVttParser.findIndexAtPosition(entries, startPositionMs);
-                translateFrom(startIdx, true, cache, onReady, generation, 0);
+                startEntries(entries, cache, onReady);
             });
         }).start();
+    }
+
+    void startEntries(List<CueEntry> entries, SubtitleTranslationCache cache, Runnable onReady) {
+        mEntries = entries;
+        if (entries.isEmpty()) {
+            runOnReady(onReady);
+            return;
+        }
+        mStopped = false;
+        int startIdx = SubtitleVttParser.findIndexAtPosition(entries, mStartPositionMs);
+        translateFrom(startIdx, true, cache, onReady, mGeneration);
     }
 
     /**
@@ -157,6 +172,8 @@ public class SubtitlePrefetcher {
      * @return true when a new prefetch batch was started to cover {@code positionMs}
      */
     public boolean reposition(long positionMs, SubtitleTranslationCache cache, Runnable onReady) {
+        // A seek can arrive while the subtitle file is still downloading.
+        mStartPositionMs = positionMs;
         if (mStopped || mEntries == null || mEntries.isEmpty() || cache == null) {
             return false;
         }
@@ -188,7 +205,7 @@ public class SubtitlePrefetcher {
         long generation = mGeneration;
         mTranslator.cancelBatch();
         mInFlightTexts.clear();
-        translateFrom(targetIdx, true, cache, onReady, generation, 0);
+        translateFrom(targetIdx, true, cache, onReady, generation);
         return true;
     }
 
@@ -233,7 +250,7 @@ public class SubtitlePrefetcher {
     }
 
     private void translateFrom(int from, boolean isFirstBatch, SubtitleTranslationCache cache,
-                               Runnable onReady, long generation, int attempt) {
+                               Runnable onReady, long generation) {
         if (mStopped || generation != mGeneration || mEntries == null || from >= mEntries.size()) {
             runOnReady(onReady);
             return;
@@ -249,18 +266,17 @@ public class SubtitlePrefetcher {
                 uniqueBatch.add(text);
             }
         }
-        final int nextFrom = cursor;
-
+        // Measure lag from the end of the requested range, including during retries.
+        mNextIndex = cursor;
         if (uniqueBatch.isEmpty()) {
             runOnReady(onReady);
-            if (nextFrom < mEntries.size()) {
-                translateFrom(nextFrom, false, cache, null, generation, 0);
-            }
             return;
         }
+        translateBatch(new ArrayList<>(uniqueBatch), cursor, cache, onReady, generation, false);
+    }
 
-        final List<String> batch = new ArrayList<>(uniqueBatch);
-        mNextIndex = from;
+    private void translateBatch(List<String> batch, int nextFrom, SubtitleTranslationCache cache,
+                                Runnable onReady, long generation, boolean retry) {
         mInFlightTexts.clear();
         mInFlightTexts.addAll(batch);
 
@@ -299,26 +315,29 @@ public class SubtitlePrefetcher {
                         }
                     }
 
-                    int missing = 0;
+                    List<String> missing = new ArrayList<>();
                     for (String text : batch) {
                         if (cache.get(text) == null) {
-                            missing++;
+                            missing.add(text);
                         }
                     }
-                    if (missing > 0 && attempt == 0) {
-                        Log.w(TAG, "retrying " + missing + " missing translations at " + from);
-                        translateFrom(from, isFirstBatch, cache,
-                                readyFired.get() ? null : onReady, generation, 1);
-                        return;
+                    if (!missing.isEmpty()) {
+                        if (!retry) {
+                            // Keep the next batch independent so it gets its own retry budget.
+                            translateBatch(missing, nextFrom, cache, readyFired.get() ? null : onReady,
+                                    generation, true);
+                            return;
+                        }
+                        // An active cue can now use single-line fallback even if no new cue arrives.
+                        cache.notifyDisplay();
                     }
-                    Log.i(TAG, "prefetch processed: " + nextFrom + "/" + mEntries.size() + ", missing=" + missing);
 
                     if (readyFired.compareAndSet(false, true)) {
                         runOnReady(onReady);
                     }
 
                     if (nextFrom < mEntries.size()) {
-                        translateFrom(nextFrom, false, cache, null, generation, 0);
+                        translateFrom(nextFrom, false, cache, null, generation);
                     }
                 });
     }
