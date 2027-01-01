@@ -920,6 +920,7 @@ public class PlayerUIController extends BasePlayerController {
                 getPlayer().setPositionMs(positionMs);
                 getController(VideoStateController.class).onSeekPositionChanged(positionMs); // disable live window
                 MessageHelpers.showMessage(getContext(), ServiceHelper.millisToTimeText(positionMs));
+                return true;
             }
         }
 
